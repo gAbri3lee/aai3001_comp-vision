@@ -20,16 +20,21 @@ def create_app(detector=None, config=None):
     app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024
     lock = threading.Lock()
 
+    def key_accepted():
+        """True when no key is configured, or the request carries the right one."""
+        api_key = os.environ.get('VISIONAID_API_KEY')
+        return not api_key or hmac.compare_digest(request.headers.get('X-API-Key', '').encode(), api_key.encode())
+
     @app.get('/health')
     def health():
+        # Open to everyone; key_accepted lets a client check its key without sending a frame.
         return jsonify(status='ready', model='rfdetr-nano', classes=config['classes'],
-                       input_size=config['cloud']['input_size'], class_thresholds=config['cloud']['class_thresholds'])
+                       input_size=config['cloud']['input_size'], class_thresholds=config['cloud']['class_thresholds'],
+                       key_accepted=key_accepted())
 
     @app.post('/detect')
     def detect():
-        api_key = os.environ.get('VISIONAID_API_KEY')
-        supplied_key = request.headers.get('X-API-Key', '')
-        if api_key and not hmac.compare_digest(supplied_key, api_key):
+        if not key_accepted():
             return jsonify(error='Missing or invalid API key'), 401
         if request.mimetype != 'image/jpeg':
             return jsonify(error='Send a JPEG body with Content-Type: image/jpeg'), 415

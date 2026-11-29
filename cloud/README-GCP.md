@@ -52,7 +52,19 @@ curl.exe -X POST "$url/detect" -H "Content-Type: image/jpeg" -H "X-API-Key: $key
 ```
 
 The health response must report `"model":"rfdetr-nano"` and exactly these
-classes in order: Escalator, People, Stair, Wet Floor Sign.
+classes in order: Escalator, People, Stair, Wet Floor Sign. `/health` answers
+without a key. Add `-H "X-API-Key: $key"` and check for `"key_accepted":true` to
+test the key. The desktop GUI does this when you click **Cloud**, and says
+"Cloud API key rejected" if it is wrong. A service deployed before this field
+was added must be rebuilt and redeployed.
+
+To compare the service with the 20 reference images, with the key taken from the
+`VISIONAID_API_KEY` environment variable:
+
+```powershell
+$env:VISIONAID_API_KEY = $key
+.\.venv\Scripts\python.exe scripts\verify_detector.py --runtime cloud --endpoint $url --timeout 60 --max-frame-age 60 --images golden/images --reference golden/expected/cloud_rfdetr-nano_four_class.json --frames 0 --output artifacts/cloud-golden.json
+```
 
 Run the desktop GUI against the service using a Python environment with the
 [local app dependencies](../README.md#local-setup-and-launch). If you have the

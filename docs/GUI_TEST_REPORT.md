@@ -71,6 +71,10 @@ python scripts/verify_detector.py --runtime cloud --endpoint http://127.0.0.1:91
   --output artifacts/cloud_golden.json
 ```
 
+The command above is the record of the five-class run. For the current four-class
+service use `--reference golden/expected/cloud_rfdetr-nano_four_class.json` (the
+same boxes with Pillar removed and the class IDs remapped).
+
 `/health` returned `status: ready`, model `rfdetr-nano`, five classes, input 384,
 thresholds 0.40. PASS: 24 of 25 reference boxes, 0 extras (96 percent, the same
 as Gabriel's result). Round trip from the client: median 139.5 ms, p95 153.5 ms.

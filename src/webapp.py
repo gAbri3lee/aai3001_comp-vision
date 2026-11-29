@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, jsonify, render_template, request
 from config import CLASS_NAMES, add_detector_arguments, detector_settings, load_config, resolve_path
-from detectors import DetectorError
+from detectors import CloudKeyError, DetectorError
 from scene_detector import SceneDetector as create_detector
 from detection import annotate_hazards, annotate_recognition
 from capture import LatestFrameCapture, limit_size
@@ -40,6 +40,7 @@ FALLBACK_HOLD_SECONDS = 1.0
 HEALTH_MESSAGES = {
     "camera_missing": ("error", "Camera not found. Check the connection."),
     "cloud_unreachable": ("warning", "Cloud unreachable, using local."),
+    "cloud_key_rejected": ("warning", "Cloud API key rejected, using local."),
     "general_unavailable": ("warning", "Extra object detection is off."),
     "speech_unavailable": ("warning", "Speech is unavailable. Alerts show on screen only."),
     "no_video": ("error", "No video. Waiting for camera."),
@@ -194,6 +195,7 @@ class PipelineState:
 
     CAMERA_RETRY_SECONDS = 2.0  # A missing or lost camera is reopened this often.
     NO_VIDEO_SECONDS = 3.0      # No frame for this long: clear results, show a message.
+    cloud_key_rejected = False  # Why the last cloud attempt failed: bad key, or unreachable.
 
     def __init__(self, args):
         self.args = args
@@ -329,8 +331,8 @@ class PipelineState:
                 self.detectors["cloud"].health()
             except Exception as exc:
                 with self._lock:
-                    self.last_error = f"Cloud unreachable: {exc}"
-                raise ModeUnavailable(f"Cloud unreachable: {exc}") from exc
+                    message = self._cloud_failure(exc)
+                raise ModeUnavailable(message) from exc
         with self._lock:
             if backend != self.mode:
                 # Decision U3: the first alert after a switch is spoken.
@@ -345,12 +347,18 @@ class PipelineState:
                 self.last_error = ""
             return self._mode_fields()
 
+    def _cloud_failure(self, exc):
+        """Caller holds the lock. Record why the cloud failed and return the message."""
+        self.cloud_key_rejected = isinstance(exc, CloudKeyError)
+        self.last_error = str(exc) if self.cloud_key_rejected else f"Cloud unreachable: {exc}"
+        return self.last_error
+
     def _fall_back(self, exc):
         """Cloud failed: switch to local and hold the last good result briefly."""
         with self._lock:
             self.mode = "local"
             self.fallback_active = True
-            self.last_error = f"Cloud unreachable: {exc}"
+            self._cloud_failure(exc)
             self._reset_policy = True
             self._generation += 1
             if self._latest_jpeg is not None and self._hold_until is None:
@@ -390,7 +398,7 @@ class PipelineState:
         if self.video is not None and self.video_ended:
             codes.append("video_ended" if self.video["path"].exists() else "video_deleted")
         if self.fallback_active:
-            codes.append("cloud_unreachable")
+            codes.append("cloud_key_rejected" if self.cloud_key_rejected else "cloud_unreachable")
         if getattr(self.detectors[self.mode], "general_error", None):
             codes.append("general_unavailable")
         if not self.args.no_tts and (self.speech_error or getattr(self.speaker, "error", None)):
@@ -728,8 +736,10 @@ class PipelineState:
             replaced, self._pending = self._pending, (capture, video)
             active = self.video
             self._generation += 1
-            if video is None:
-                self.view = "alert"  # the camera always uses the live rules
+            if video is None or video is not active:
+                # The camera and every new video start with the live rules (decision V2).
+                # Replay passes the active video, so it keeps the chosen view.
+                self.view = "alert"
         if replaced is not None:
             # A cancelled Replay can share the active video's file. Release its
             # new decoder now; delete only after the loop retires the active one.
