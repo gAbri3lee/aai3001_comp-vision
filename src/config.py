@@ -163,7 +163,6 @@ def detector_settings(args):
                 input_size=args.imgsz or spec['input_size'], device=args.device,
                 endpoint=args.endpoint, timeout=args.timeout, max_frame_age=args.max_frame_age,
                 api_key=args.api_key or os.environ.get('VISIONAID_API_KEY'),
-                confidence_override=args.conf)
                 confidence_override=override,
                 general_weights=resolve_path(args.general_model) if getattr(args, 'general_model', None) else None)
     return spec
