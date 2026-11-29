@@ -11,6 +11,13 @@ class DetectorError(RuntimeError):
     pass
 
 
+class CloudKeyError(DetectorError):
+    """The cloud service refused the API key (missing or wrong)."""
+
+
+KEY_REJECTED = 'Cloud API key rejected. Check --api-key or VISIONAID_API_KEY.'
+
+
 class YoloDetector:
     def __init__(self, settings):
         self.settings = settings
@@ -51,13 +58,19 @@ class CloudDetector:
         self.endpoint = endpoint.rstrip('/')
         self.timeout = settings['timeout']
 
+    def _key_headers(self):
+        key = self.settings.get('api_key')
+        return {'X-API-Key': key} if key else {}
+
     def health(self):
         """Check the service without sending a frame. Raises DetectorError unless it
-        is ready and serves the expected model with the canonical class order."""
+        is ready and serves the expected model with the canonical class order, and
+        CloudKeyError if it reports that the API key is not accepted."""
         import requests
         try:
             # A plain request, not the session: a timed-out /detect may still be using it.
-            response = requests.get(self.endpoint + '/health', timeout=min(self.timeout, 3.0))
+            response = requests.get(self.endpoint + '/health', headers=self._key_headers(),
+                                    timeout=min(self.timeout, 3.0))
             response.raise_for_status()
             info = response.json()
         except (requests.RequestException, ValueError) as exc:
@@ -70,6 +83,10 @@ class CloudDetector:
             allowed.append(list(legacy))
         if info.get('classes') not in allowed:
             raise DetectorError('Cloud service class order does not match the canonical IDs')
+        # A service without this field (an older build) is accepted; a bad key is
+        # then reported by the first /detect request.
+        if info.get('key_accepted') is False:
+            raise CloudKeyError(KEY_REJECTED)
         return info
 
     def predict(self, frame_bgr):
@@ -87,10 +104,7 @@ class CloudDetector:
                     raise DetectorError('Could not encode camera frame')
                 received['response'] = self.session.post(
                     self.endpoint + '/detect', data=encoded.tobytes(),
-                    headers={
-                        'Content-Type': 'image/jpeg',
-                        **({'X-API-Key': self.settings['api_key']} if self.settings.get('api_key') else {}),
-                    }, timeout=self.timeout,
+                    headers={'Content-Type': 'image/jpeg', **self._key_headers()}, timeout=self.timeout,
                     params={} if self.settings['confidence_override'] is None else
                            {'confidence': self.settings['confidence_override']})
             except Exception as exc:
@@ -108,6 +122,8 @@ class CloudDetector:
             if 'error' in received:
                 raise received['error']
             response = received['response']
+            if response.status_code == 401:
+                raise CloudKeyError(KEY_REJECTED)
             response.raise_for_status()
             elapsed = time.perf_counter() - start
             if elapsed > self.settings['max_frame_age']:

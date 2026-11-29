@@ -305,3 +305,13 @@ def test_slow_recorded_recognition_keeps_the_result_with_its_frame(tmp_path):
         assert send(client, clip).status_code == 200
         assert client.post('/source/control', json={'view': 'recognition'}).status_code == 200
         assert wait_for(lambda: any(d['class'] == 'Stair' for d in client.get('/status').json.get('recognition', [])))
+
+
+def test_a_new_video_starts_in_alert_view_and_replay_keeps_the_view(tmp_path):
+    video = scene_video(tmp_path / 'a.mp4', frames=60)
+    with running({'local': BrightBoxDetector('yolov8n')}, capture=camera_or_file()) as (state, client):
+        assert send(client, video).json['view'] == 'alert'
+        client.post('/source/control', json={'view': 'recognition'})
+        assert client.post('/source/control', json={'action': 'restart'}).json['view'] == 'recognition'
+        assert send(client, video).json['view'] == 'alert'
+        assert wait_for(lambda: client.get('/status').json['alert'] == 'Warning, Stair ahead')

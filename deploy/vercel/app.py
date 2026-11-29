@@ -66,7 +66,7 @@ def detect():
             if source.width * source.height > MAX_PIXELS:
                 raise ValueError('Image too large')
             image = source.convert('RGB')
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except (UnidentifiedImageError, OSError, ValueError, ImportError, Image.DecompressionBombError):
         return jsonify(error='Invalid JPEG image'), 400
     try:
         return jsonify(yolo_onnx.detect(image, confidence))
